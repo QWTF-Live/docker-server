@@ -1,0 +1,32 @@
+name: docker-server
+
+services:
+  devserver:
+    image: fortressonesv:latest
+    stdin_open: true
+    tty: true
+    command: |
+      -ip "${TF_IP}"
+      +set hostname "${TF_HOSTNAME}"
+      +set rcon_password "${TF_RCON_PASSWORD}"
+      +set sv_serverip "${TF_IP}"
+      +localinfo adminpwd "${TF_ADMINPWD}"
+      +localinfo allowpracspawns 1
+      +localinfo tfl_secret "${TFL_SECRET}"
+      +localinfo discord_channel_id "${TF_DISCORD_CHANNEL_ID}"
+      +set sv_public 0
+      +set sv_cheats 1
+      +set sv_csqcdebug 1
+      +exec fo_pubmode.cfg
+      +map 2fort5r
+    ports:
+      - "27500:27500/udp"
+    volumes:
+      - type: bind
+        source: "${TF_DEV_DATS_PATH}"
+        target: /fortressonesv/fortress/dats/
+      - type: bind
+        source: "${TF_DEV_ASSETS_PATH}"
+        target: /fortressonesv/fortress/assets/
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

@@ -1,221 +1,64 @@
----
-version: "3.7"
+name: docker-server
+
+# The game shards and the crash reporter run as one image with s6 supervising
+# them; see qwtfsv/shards.conf for the shard list and qwtfsv/bin/tf-shard for
+# what each one is handed. The updater runs beside it on the same /srv volume
+# and acts only when a shard writes something (see the updater's README); it
+# is its own image, so a change to it is a pull and a restart of that service
+# alone.
+#
+# Also separate:
+#   certbot  upstream's image, so ACME and TLS fixes arrive with a pull instead
+#            of waiting on a rebuild of ours
+#   qwfwd    not built from any repo here; we only ever pull it
+#
+# Console access is `docker exec -it docker-server-fortressone-1 console`,
+# which opens a tmux window per shard. `docker attach` cannot work with four
+# servers behind one stdin.
+
 services:
-  updater:
-    image: fortressone/updater:latest
+  fortressone:
+    image: qwtflive/fortressone:latest
+    network_mode: host
+    stdin_open: true
+    tty: true
     restart: always
     environment:
-      - AWS_SECRET_ACCESS_KEY
+      - TF_IP
+      - TF_HOSTNAME
+      - TF_RCON_PASSWORD
+      - TF_ADMINPWD
+      - TF_PASSWORD
+      - TF_DISCORD_CHANNEL_ID
+      - TF_DOMAIN
+      - TFL_MTU
+      - DISCORD_WEBHOOK_URL
+      # The hosts' shared secret: tf-shard hands it to every shard.
+      - TFL_SECRET
+    volumes:
+      # One volume for everything that has to outlive a deploy: the shard
+      # homedirs (demos, stats, logs, cores), the dats the updater syncs, and
+      # the map/asset tree. The updater mounts the same one at the same path.
+      - tf-data:/srv
+      - letsencrypt:/certs:ro
+
+  updater:
+    image: qwtflive/updater:latest
+    restart: always
+    environment:
+      - TFL_DOMAIN
+      - TFL_HOST
       - AWS_ACCESS_KEY_ID
+      - AWS_SECRET_ACCESS_KEY
       - S3_DEMO_URI
-      - S3_STATS_URI
-      - FO_REGION
-      - FO_STATS_FILES_ADDRESS
+      - CF_EMAIL
+      - CF_TOKEN
+      - CF_ZONE
+      # Sent with stats uploads and race claims.
+      - TFL_SECRET
     volumes:
-      - assets:/updater/map-repo/fortress/
-      - master_dats:/updater/dats/master/
-      - staging_dats:/updater/dats/staging/
-      - pub-demos:/updater/demos/pub/
-      - tourney-demos:/updater/demos/tourney/
-      - scrim-demos:/updater/demos/scrim/
-      - duel-demos:/updater/demos/duel/
-      - quad-demos:/updater/demos/quad/
-      - staging-demos:/updater/demos/staging/
-      - pub-stats:/updater/stats/pub/
-      - tourney-stats:/updater/stats/tourney/
-      - scrim-stats:/updater/stats/scrim/
-      - duel-stats:/updater/stats/duel/
-      - quad-stats:/updater/stats/quad/
-      - staging-stats:/updater/stats/staging/
-    deploy:
-      resources:
-        limits:
-          cpus: '0.10'
-  pubserver:
-    image: fortressone/fortressonesv:latest
-    network_mode: host
-    depends_on:
-      - updater
-    stdin_open: true
-    tty: true
-    restart: always
-    command: |
-      -ip ${FO_IP}
-      -port 27500
-      +set hostname "${FO_HOSTNAME} Pub"
-      +set rcon_password "${FO_RCON_PASSWORD}"
-      +set sv_serverip "${FO_IP}"
-      +localinfo adminpwd "${FO_ADMINPWD}"
-      +localinfo discord_channel_id "${FO_DISCORD_CHANNEL_ID}"
-      +localinfo demo_files_address "${FO_DEMO_FILES_ADDRESS}/${FO_REGION}/pub/"
-      +localinfo stats_files_address "${FO_STATS_FILES_ADDRESS}/${FO_REGION}/pub/"
-      +localinfo backend_address "${FO_BACKEND_ADDRESS}"
-      +exec fo_pubmode.cfg
-      +map 2fort5r
-    volumes:
-      - assets:/fortressonesv/fortress/assets/
-      - master_dats:/fortressonesv/fortress/dats/
-      - pub-demos:/fortressonesv/fortress/demos/
-      - pub-stats:/fortressonesv/fortress/data/
-  duelserver:
-    image: fortressone/fortressonesv:latest
-    network_mode: host
-    depends_on:
-      - updater
-    stdin_open: true
-    tty: true
-    restart: always
-    command: |
-      -ip ${FO_IP}
-      -port 27501
-      +set hostname "${FO_HOSTNAME} Duel"
-      +set rcon_password "${FO_RCON_PASSWORD}"
-      +set sv_serverip "${FO_IP}:27501"
-      +localinfo adminpwd "${FO_ADMINPWD}"
-      +localinfo discord_channel_id "${FO_DISCORD_CHANNEL_ID}"
-      +localinfo demo_files_address "${FO_DEMO_FILES_ADDRESS}/${FO_REGION}/duel/"
-      +localinfo stats_files_address "${FO_STATS_FILES_ADDRESS}/${FO_REGION}/duel/"
-      +localinfo backend_address "${FO_BACKEND_ADDRESS}"
-      +exec fo_duelmode.cfg
-      +map 1on1r
-    volumes:
-      - assets:/fortressonesv/fortress/assets/
-      - master_dats:/fortressonesv/fortress/dats/
-      - duel-demos:/fortressonesv/fortress/demos/
-      - duel-stats:/fortressonesv/fortress/data/
-  quadserver:
-    image: fortressone/fortressonesv:latest
-    network_mode: host
-    depends_on:
-      - updater
-    stdin_open: true
-    tty: true
-    restart: always
-    command: |
-      -ip ${FO_IP}
-      -port 27502
-      +set hostname "${FO_HOSTNAME} Quad"
-      +set rcon_password "${FO_RCON_PASSWORD}"
-      +set sv_serverip "${FO_IP}:27502"
-      +localinfo adminpwd "${FO_ADMINPWD}"
-      +localinfo discord_channel_id "${FO_DISCORD_CHANNEL_ID}"
-      +localinfo demo_files_address "${FO_DEMO_FILES_ADDRESS}/${FO_REGION}/quad/"
-      +localinfo stats_files_address "${FO_STATS_FILES_ADDRESS}/${FO_REGION}/quad/"
-      +localinfo backend_address "${FO_BACKEND_ADDRESS}"
-      +exec fo_quadmode.cfg
-      +map 2fort5r
-    volumes:
-      - assets:/fortressonesv/fortress/assets/
-      - master_dats:/fortressonesv/fortress/dats/
-      - quad-demos:/fortressonesv/fortress/demos/
-      - quad-stats:/fortressonesv/fortress/data/
-  trickserver:
-    image: fortressone/fortressonesv:latest
-    network_mode: host
-    depends_on:
-      - updater
-    stdin_open: true
-    tty: true
-    restart: always
-    command: |
-      -ip ${FO_IP}
-      -port 27503
-      +set hostname "${FO_HOSTNAME} Trick"
-      +set rcon_password "${FO_RCON_PASSWORD}"
-      +set sv_serverip "${FO_IP}:27503"
-      +localinfo adminpwd "${FO_ADMINPWD}"
-      +localinfo discord_channel_id "${FO_DISCORD_CHANNEL_ID}"
-      +localinfo demo_files_address "${FO_DEMO_FILES_ADDRESS}/${FO_REGION}/trick/"
-      +localinfo stats_files_address "${FO_STATS_FILES_ADDRESS}/${FO_REGION}/trick/"
-      +localinfo backend_address "${FO_BACKEND_ADDRESS}"
-      +exec fo_trickmode.cfg
-      +sv_cheats 1
-      +map rj101
-    volumes:
-      - assets:/fortressonesv/fortress/assets/
-      - master_dats:/fortressonesv/fortress/dats/
-      - pub-demos:/fortressonesv/fortress/demos/
-      - pub-stats:/fortressonesv/fortress/data/
-  tourneyserver:
-    image: fortressone/fortressonesv:latest
-    network_mode: host
-    depends_on:
-      - updater
-    stdin_open: true
-    tty: true
-    restart: always
-    command: |
-      -ip ${FO_IP}
-      -port 27504
-      +set hostname "${FO_HOSTNAME} Tourney"
-      +set password "${FO_PASSWORD}"
-      +set rcon_password "${FO_RCON_PASSWORD}"
-      +set sv_serverip "${FO_IP}:27504"
-      +localinfo adminpwd "${FO_ADMINPWD}"
-      +localinfo discord_channel_id 1026405619231625257
-      +localinfo demo_files_address "${FO_DEMO_FILES_ADDRESS}/${FO_REGION}/tourney/"
-      +localinfo stats_files_address "${FO_STATS_FILES_ADDRESS}/${FO_REGION}/tourney/"
-      +localinfo backend_address "${FO_BACKEND_ADDRESS}"
-      +exec fo_quadmode.cfg
-      +map 2fort5r
-    volumes:
-      - assets:/fortressonesv/fortress/assets/
-      - master_dats:/fortressonesv/fortress/dats/
-      - tourney-demos:/fortressonesv/fortress/demos/
-      - tourney-stats:/fortressonesv/fortress/data/
-  scrimserver:
-    image: fortressone/fortressonesv:latest
-    network_mode: host
-    depends_on:
-      - updater
-    stdin_open: true
-    tty: true
-    restart: always
-    command: |
-      -ip ${FO_IP}
-      -port 27505
-      +set hostname "${FO_HOSTNAME} Scrim"
-      +set password "${FO_PASSWORD}"
-      +set rcon_password "${FO_RCON_PASSWORD}"
-      +set sv_serverip "${FO_IP}:27505"
-      +localinfo adminpwd "${FO_ADMINPWD}"
-      +localinfo discord_channel_id 1147341454851719219
-      +localinfo demo_files_address "${FO_DEMO_FILES_ADDRESS}/${FO_REGION}/scrim/"
-      +localinfo stats_files_address "${FO_STATS_FILES_ADDRESS}/${FO_REGION}/scrim/"
-      +localinfo backend_address "${FO_BACKEND_ADDRESS}"
-      +exec fo_quadmode.cfg
-      +map 2fort5r
-    volumes:
-      - assets:/fortressonesv/fortress/assets/
-      - staging_dats:/fortressonesv/fortress/dats/
-      - scrim-demos:/fortressonesv/fortress/demos/
-      - scrim-stats:/fortressonesv/fortress/data/
-  stagingserver:
-    image: fortressone/fortressonesv:latest
-    network_mode: host
-    depends_on:
-      - updater
-    stdin_open: true
-    tty: true
-    restart: always
-    command: |
-      -ip ${FO_IP}
-      -port 27510
-      +set hostname "${FO_HOSTNAME} Staging"
-      +set rcon_password "${FO_RCON_PASSWORD}"
-      +set sv_serverip "${FO_IP}:27510"
-      +localinfo adminpwd "${FO_ADMINPWD}"
-      +localinfo discord_channel_id "${FO_DISCORD_CHANNEL_ID}"
-      +localinfo demo_files_address "${FO_DEMO_FILES_ADDRESS}/${FO_REGION}/staging/"
-      +localinfo stats_files_address "${FO_STATS_FILES_ADDRESS}/${FO_REGION}/staging/"
-      +localinfo backend_address "${FO_BACKEND_ADDRESS}"
-      +exec fo_stagingmode.cfg
-      +map 2fort5r
-    volumes:
-      - assets:/fortressonesv/fortress/assets/
-      - staging_dats:/fortressonesv/fortress/dats/
-      - staging-demos:/fortressonesv/fortress/demos/
-      - staging-stats:/fortressonesv/fortress/data/
+      - tf-data:/srv
+
   qwfwd:
     image: fortressone/qwfwd:latest
     network_mode: host
@@ -224,20 +67,48 @@ services:
     restart: always
     command: |
       30000 0.0.0.0
-      +set hostname "${FO_HOSTNAME} QWfwd"
+      +set hostname "${TF_HOSTNAME} QWfwd"
+
+  certbot:
+    image: certbot/dns-cloudflare:latest
+    restart: always
+    environment:
+      - TF_IP
+      - CF_EMAIL
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - ./cloudflare.ini:/cloudflare.ini:ro
+    # http-01 is not available: the game hosts have no inbound port 80, so
+    # dns-01 through Cloudflare it is. Renewal is a no-op until the certificate
+    # is inside its window, so a twice-daily pass costs nothing and needs no
+    # scheduler of its own.
+    #
+    # Nothing here restarts the servers - FTE reads the pem once at startup and
+    # has no reload command. The certwatch service inside the fortressone
+    # container notices the new certificate and restarts each shard as it
+    # empties out, which is a judgement only something in that container can
+    # make. $$ escapes compose interpolation so the shell expands these.
+    entrypoint: ["/bin/sh", "-c"]
+    # A one-element list, not a bare string: compose word-splits a plain
+    # string command, which would hand /bin/sh -c just the word "while".
+    command:
+      - |
+        while :; do
+          if [ ! -s "/etc/letsencrypt/live/$$TF_IP/fullchain.pem" ]; then
+            echo "certbot: no certificate for $$TF_IP yet, requesting one"
+            certbot certonly --non-interactive --agree-tos \
+              --email "$$CF_EMAIL" \
+              --domain "$$TF_IP" \
+              --dns-cloudflare \
+              --dns-cloudflare-credentials /cloudflare.ini \
+              --dns-cloudflare-propagation-seconds 30 \
+              || echo "certbot: issuance failed; retrying in 12h"
+          else
+            certbot renew --quiet || echo "certbot: renewal failed; retrying in 12h"
+          fi
+          sleep 12h
+        done
+
 volumes:
-  pub-demos:
-  duel-demos:
-  quad-demos:
-  tourney-demos:
-  scrim-demos:
-  staging-demos:
-  pub-stats:
-  duel-stats:
-  quad-stats:
-  tourney-stats:
-  scrim-stats:
-  staging-stats:
-  assets:
-  master_dats:
-  staging_dats:
+  tf-data:
+  letsencrypt:
